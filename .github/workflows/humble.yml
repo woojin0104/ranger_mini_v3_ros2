@@ -1,0 +1,35 @@
+name: ROS 2 Humble
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['src/**', 'tools/**', 'tests/**', 'build.sh', 'ranger_mini_v3_ros2.zip']
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    container: ros:humble-ros-base-jammy
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Prepare Ubuntu 22.04
+        shell: bash
+        run: |
+          apt-get update
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends unzip build-essential cmake libasio-dev libboost-all-dev libeigen3-dev python3-colcon-common-extensions ros-humble-tf2-geometry-msgs ros-humble-tf2-ros ros-humble-sensor-msgs ros-humble-nav-msgs ros-humble-ros2launch
+      - name: Test and build without a physical CAN interface
+        shell: bash
+        run: |
+          if [[ ! -d src ]]; then
+            unzip -q ranger_mini_v3_ros2.zip -d /tmp/kit
+            cd /tmp/kit/ranger_mini_v3_ros2
+          fi
+          python3 -B -m unittest discover -s tests -v
+          bash build.sh
+          source env.bash
+          ros2 interface show ranger_msgs/msg/SystemState
+          python3 -c 'import rclpy, ranger_msgs.msg, geometry_msgs.msg; from rclpy.signals import SignalHandlerOptions; print(SignalHandlerOptions.NO)'
+          test -x "$(ros2 pkg prefix ranger_base)/lib/ranger_base/ranger_base_node"
