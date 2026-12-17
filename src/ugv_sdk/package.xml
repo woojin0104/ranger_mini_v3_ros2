@@ -1,0 +1,12 @@
+<?xml version="1.0"?>
+<!-- Modified ROS 2 package metadata for V3 standalone CMake build -->
+<package format="3">
+  <name>ugv_sdk</name>
+  <version>0.8.0</version>
+  <description>Ranger Mini V3 subset of the Weston Robot SDK</description>
+  <maintainer email="ruixiang.du@westonrobot.com">Ruixiang Du</maintainer>
+  <license>Apache-2.0</license>
+  <buildtool_depend>cmake</buildtool_depend>
+  <depend>asio</depend>
+  <export><build_type>cmake</build_type></export>
+</package>
