@@ -18,3 +18,4 @@ The original MotionState.msg lacks the mode_changing field written by upstream r
 
 - AgileX Robotics, [RANGER MINI 3.0 User Manual, v1.0.1](https://download.westonrobot.net/robot/ranger-mini-v3/ranger-mini-v3-user-manual-en-v1.0.1.pdf), pp. 2, 8, 10–12, 15–16.
 - Weston Robot, [Robot Base Control](https://docs.westonrobot.com/guides/agilex/ugv_base_control/), USB–CAN adapter example.
+- Jeremy Morgan, [Linux LS Command](https://www.jeremymorgan.com/linux/commands/linux-ls-command/), Ubuntu terminal screenshot (unchanged).
