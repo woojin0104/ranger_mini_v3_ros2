@@ -1,4 +1,3 @@
-// Modified for Ranger Mini V3.0. See THIRD_PARTY.md for the changes.
 /*
  * agilex_base.hpp
  *
@@ -25,8 +24,6 @@
 
 namespace westonrobot {
 struct CoreStateMsgGroup {
-  SdkTimePoint status_rx{}, velocity_rx{}, mode_rx{};
-  uint16_t v3_error_low = 0;
   SdkTimePoint time_stamp;
 
   SystemStateMessage system_state;
@@ -200,15 +197,15 @@ class AgilexBase : public RobotCommonInterface {
 
   /* feedback group 1: core state */
   std::mutex core_state_mtx_;
-  CoreStateMsgGroup core_state_msgs_{};
+  CoreStateMsgGroup core_state_msgs_;
 
   /* feedback group 2: actuator state */
   std::mutex actuator_state_mtx_;
-  ActuatorStateMsgGroup actuator_state_msgs_{};
+  ActuatorStateMsgGroup actuator_state_msgs_;
 
   /* feedback group 3: common sensor */
   std::mutex common_sensor_state_mtx_;
-  CommonSensorStateMsgGroup common_sensor_state_msgs_{};
+  CommonSensorStateMsgGroup common_sensor_state_msgs_;
 
   std::mutex version_str_buf_mtx_;
   std::string version_string_buffer_;
@@ -225,7 +222,7 @@ class AgilexBase : public RobotCommonInterface {
   }
 
   void DisconnectPort() {
-    if (can_ != nullptr) can_->Close();
+    if (can_ != nullptr && can_->IsOpened()) can_->Close();
   }
 
   void SetBrakeMode(AgxBrakeMode mode) {
@@ -277,32 +274,26 @@ class AgilexBase : public RobotCommonInterface {
   }
 
   void ParseCANFrame(can_frame *rx_frame) {
-    if ((rx_frame->can_id == 0x211 && rx_frame->can_dlc != 8) ||
-        (rx_frame->can_id == 0x221 && rx_frame->can_dlc != 8) ||
-        (rx_frame->can_id == 0x291 && rx_frame->can_dlc < 2)) return;
-    AgxMessage status_msg{};
+    AgxMessage status_msg;
 
     if (parser_.DecodeMessage(rx_frame, &status_msg)) {
-      UpdateRobotCoreState(status_msg, rx_frame);
+      UpdateRobotCoreState(status_msg);
       UpdateActuatorState(status_msg);
       UpdateCommonSensorState(status_msg);
       UpdateResponseVersion(status_msg);
     }
   }
 
-  void UpdateRobotCoreState(const AgxMessage &status_msg, const can_frame *raw) {
+  void UpdateRobotCoreState(const AgxMessage &status_msg) {
     std::lock_guard<std::mutex> guard(core_state_mtx_);
     switch (status_msg.type) {
       case AgxMsgSystemState: {
-        core_state_msgs_.status_rx = SdkClock::now();
-        core_state_msgs_.v3_error_low = (static_cast<uint16_t>(raw->data[6]) << 8) | raw->data[7];
         //   std::cout << "system status feedback received" << std::endl;
         core_state_msgs_.time_stamp = SdkClock::now();
         core_state_msgs_.system_state = status_msg.body.system_state_msg;
         break;
       }
       case AgxMsgMotionState: {
-        core_state_msgs_.velocity_rx = SdkClock::now();
         // std::cout << "motion control feedback received" << std::endl;
         core_state_msgs_.time_stamp = SdkClock::now();
         core_state_msgs_.motion_state = status_msg.body.motion_state_msg;
@@ -315,7 +306,6 @@ class AgilexBase : public RobotCommonInterface {
         break;
       }
       case AgxMsgMotionModeState: {
-        core_state_msgs_.mode_rx = SdkClock::now();
         // std::cout << "motion mode feedback received" << std::endl;
         core_state_msgs_.time_stamp = SdkClock::now();
         core_state_msgs_.motion_mode_state =

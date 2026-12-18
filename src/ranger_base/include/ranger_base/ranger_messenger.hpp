@@ -1,4 +1,3 @@
-// Modified for Ranger Mini V3.0. See THIRD_PARTY.md for the changes.
 /**
 * @file ranger_messenger.hpp
 * @date 2021-04-20
@@ -31,7 +30,7 @@
 
 //third libaray inclue
 #include "ugv_sdk/details/robot_base/ranger_base.hpp"
-#include <chrono>
+#include "ugv_sdk/mobile_robot/ranger_robot.hpp"
 #include <eigen3/Eigen/Core>
 
 //user msg include
@@ -61,6 +60,8 @@ class RangerROSMessenger : public std::enable_shared_from_this<RangerROSMessenge
     double min_turn_radius;
   };
 
+  enum class RangerSubType { kRanger = 0, kRangerMiniV1, kRangerMiniV2 ,kRangerMiniV3};
+
  public:
   RangerROSMessenger(rclcpp::Node::SharedPtr& node);
 
@@ -70,7 +71,7 @@ class RangerROSMessenger : public std::enable_shared_from_this<RangerROSMessenge
   void LoadParameters();
   void SetupSubscription();
   void PublishStateToROS();
-
+  void PublishSimStateToROS(double linear, double angular);
   void TwistCmdCallback(geometry_msgs::msg::Twist::SharedPtr msg);
   double CalculateSteeringAngle(geometry_msgs::msg::Twist msg, double& radius);
   void UpdateOdometry(double linear, double angular, double angle, double dt);
@@ -80,12 +81,8 @@ class RangerROSMessenger : public std::enable_shared_from_this<RangerROSMessenge
   double ConvertCentralAngleToInner(double angle);
 
   std::shared_ptr<rclcpp::Node> node_;
-  std::shared_ptr<RangerMiniV3Base> robot_;
-  bool enable_motion_ = false;
-  bool driving_ = false;
-  bool FeedbackOK();
-  void StopDrive();
-  SdkTimePoint last_cmd_{};
+  std::shared_ptr<RangerRobot> robot_;
+  RangerSubType robot_type_;
   RobotParams robot_params_;
 
   // constants
@@ -101,7 +98,7 @@ class RangerROSMessenger : public std::enable_shared_from_this<RangerROSMessenge
   bool publish_odom_tf_;
 
   uint8_t motion_mode_ = 0;
-
+  bool parking_mode_ ;
 
   rclcpp::Publisher<ranger_msgs::msg::SystemState>::SharedPtr system_state_pub_;
   rclcpp::Publisher<ranger_msgs::msg::MotionState>::SharedPtr motion_state_pub_;

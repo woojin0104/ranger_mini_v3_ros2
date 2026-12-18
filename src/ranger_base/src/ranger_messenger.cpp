@@ -1,4 +1,3 @@
-// Modified for Ranger Mini V3.0. See THIRD_PARTY.md for the changes.
 /**
 * @file ranger_messenger.cpp
 * @date 2021-04-20
@@ -29,17 +28,28 @@ RangerROSMessenger::RangerROSMessenger(rclcpp::Node::SharedPtr& node){
   node_ = node;
   LoadParameters();
 
-  robot_ = std::make_shared<RangerMiniV3Base>();
-  if (port_name_.find("can") == std::string::npos || !robot_->Connect(port_name_))
-    throw std::runtime_error("Failed to connect to the CAN port");
-  if (enable_motion_) {
-    if (node_->count_publishers("/cmd_vel") != 0)
-      throw std::runtime_error("Stop existing /cmd_vel publishers first");
-    robot_->EnableCommandedMode();
-    RCLCPP_WARN(node_->get_logger(), "CONTROL ENABLED | speed limits 0.10 m/s, 0.20 rad/s");
+  // connect to robot and setup ROS subscription
+  if (robot_type_ == RangerSubType::kRangerMiniV1) {
+    robot_ = std::make_shared<RangerRobot>(RangerRobot::Variant::kRangerMiniV1);
+  } else if (robot_type_ == RangerSubType::kRangerMiniV2) {
+    robot_ = std::make_shared<RangerRobot>(RangerRobot::Variant::kRangerMiniV2);
+  } else if (robot_type_ == RangerSubType::kRangerMiniV3) {
+    robot_ = std::make_shared<RangerRobot>(RangerRobot::Variant::kRangerMiniV3);
   } else {
-    RCLCPP_INFO(node_->get_logger(), "MONITOR ONLY | no CAN control, no cmd_vel subscription");
+    robot_ = std::make_shared<RangerRobot>(RangerRobot::Variant::kRanger);
   }
+
+  if (port_name_.find("can") != std::string::npos) {
+    if (!robot_->Connect(port_name_)) {
+      RCLCPP_ERROR(node_->get_logger(),"Failed to connect to the CAN port");
+      return;
+    }
+    robot_->EnableCommandedMode();
+  } else {
+    RCLCPP_ERROR(node_->get_logger(),"Invalid port name: %s", port_name_.c_str());
+    return;
+  }
+
   SetupSubscription();
 }
 
@@ -48,25 +58,20 @@ void RangerROSMessenger::Run() {
   while (rclcpp::ok()) {
     PublishStateToROS();
     rclcpp::spin_some(node_);
-    if (driving_ && (SdkClock::now() - last_cmd_ > std::chrono::milliseconds(200) || !FeedbackOK()))
-      StopDrive();
     rate.sleep();
   }
-  if (driving_) StopDrive();
 }
 
 void RangerROSMessenger::LoadParameters() {
   //load parameter from launch files
   port_name_ = node_->declare_parameter<std::string>("port_name","can0");
-  robot_model_ = node_->declare_parameter<std::string>("robot_model","ranger_mini_v3");
-  enable_motion_ = node_->declare_parameter<bool>("enable_motion",false);
+  robot_model_ = node_->declare_parameter<std::string>("robot_model","ranger");
   odom_frame_ =  node_->declare_parameter<std::string>("odom_frame","odom");
   base_frame_ = node_->declare_parameter<std::string>("base_frame", "base_link");
   update_rate_ = node_->declare_parameter<int>("update_rate", 50);
   odom_topic_name_ = node_->declare_parameter<std::string>("odom_topic_name", "odom");
   publish_odom_tf_ = node_->declare_parameter<bool>("publish_odom_tf",false);
 
-  if (update_rate_ != 50) throw std::invalid_argument("Expected update_rate=50");
   RCLCPP_INFO(node_->get_logger(),
       "Successfully loaded the following parameters: \n port_name: %s\n "
       "robot_model: %s\n odom_frame: %s\n base_frame: %s\n "
@@ -76,19 +81,77 @@ void RangerROSMessenger::LoadParameters() {
       base_frame_.c_str(), update_rate_, odom_topic_name_.c_str(),
       publish_odom_tf_);
 
-  if (robot_model_ != "ranger_mini_v3") throw std::invalid_argument("Only ranger_mini_v3 is supported");
-  robot_params_.track = RangerMiniV3Params::track;
-  robot_params_.wheelbase = RangerMiniV3Params::wheelbase;
-  robot_params_.max_linear_speed = RangerMiniV3Params::max_linear_speed;
-  robot_params_.max_angular_speed = RangerMiniV3Params::max_angular_speed;
-  robot_params_.max_speed_cmd = RangerMiniV3Params::max_speed_cmd;
-  robot_params_.max_steer_angle_central =
-      RangerMiniV3Params::max_steer_angle_central;
-  robot_params_.max_steer_angle_parallel =
-      RangerMiniV3Params::max_steer_angle_parallel;
-  robot_params_.max_round_angle = RangerMiniV3Params::max_round_angle;
-  robot_params_.min_turn_radius = RangerMiniV3Params::min_turn_radius;
-  robot_params_.max_steer_angle_ackermann = RangerMiniV3Params::max_steer_angle_ackermann;
+  // load robot parameters
+  if (robot_model_ == "ranger_mini_v1") {
+    robot_type_ = RangerSubType::kRangerMiniV1;
+
+    robot_params_.track = RangerMiniV1Params::track;
+    robot_params_.wheelbase = RangerMiniV1Params::wheelbase;
+    robot_params_.max_linear_speed = RangerMiniV1Params::max_linear_speed;
+    robot_params_.max_angular_speed = RangerMiniV1Params::max_angular_speed;
+    robot_params_.max_speed_cmd = RangerMiniV1Params::max_speed_cmd;
+    robot_params_.max_steer_angle_central =
+        RangerMiniV1Params::max_steer_angle_central;
+    robot_params_.max_steer_angle_parallel =
+        RangerMiniV1Params::max_steer_angle_parallel;
+    robot_params_.max_round_angle = RangerMiniV1Params::max_round_angle;
+    robot_params_.min_turn_radius = RangerMiniV1Params::min_turn_radius;
+    robot_params_.max_steer_angle_ackermann = RangerMiniV1Params::max_steer_angle_ackermann;
+  } else if (robot_model_ == "ranger_mini_v2") {
+      robot_type_ = RangerSubType::kRangerMiniV2;
+
+      robot_params_.track = RangerMiniV2Params::track;
+      robot_params_.wheelbase = RangerMiniV2Params::wheelbase;
+      robot_params_.max_linear_speed = RangerMiniV2Params::max_linear_speed;
+      robot_params_.max_angular_speed = RangerMiniV2Params::max_angular_speed;
+      robot_params_.max_speed_cmd = RangerMiniV2Params::max_speed_cmd;
+      robot_params_.max_steer_angle_central =
+          RangerMiniV2Params::max_steer_angle_central;
+      robot_params_.max_steer_angle_parallel =
+          RangerMiniV2Params::max_steer_angle_parallel;
+      robot_params_.max_round_angle = RangerMiniV2Params::max_round_angle;
+      robot_params_.min_turn_radius = RangerMiniV2Params::min_turn_radius;
+      robot_params_.max_steer_angle_ackermann = RangerMiniV2Params::max_steer_angle_ackermann;
+  } else if (robot_model_ == "ranger_mini_v3") {
+      robot_type_ = RangerSubType::kRangerMiniV3;
+
+      robot_params_.track = RangerMiniV3Params::track;
+      robot_params_.wheelbase = RangerMiniV3Params::wheelbase;
+      robot_params_.max_linear_speed = RangerMiniV3Params::max_linear_speed;
+      robot_params_.max_angular_speed = RangerMiniV3Params::max_angular_speed;
+      robot_params_.max_speed_cmd = RangerMiniV3Params::max_speed_cmd;
+      robot_params_.max_steer_angle_central =
+          RangerMiniV3Params::max_steer_angle_central;
+      robot_params_.max_steer_angle_parallel =
+          RangerMiniV3Params::max_steer_angle_parallel;
+      robot_params_.max_round_angle = RangerMiniV3Params::max_round_angle;
+      robot_params_.min_turn_radius = RangerMiniV3Params::min_turn_radius;
+      robot_params_.max_steer_angle_ackermann = RangerMiniV3Params::max_steer_angle_ackermann;
+  } else if (robot_model_ == "ranger") {
+      robot_type_ = RangerSubType::kRanger;
+
+      robot_params_.track = RangerParams::track;
+      robot_params_.wheelbase = RangerParams::wheelbase;
+      robot_params_.max_linear_speed = RangerParams::max_linear_speed;
+      robot_params_.max_angular_speed = RangerParams::max_angular_speed;
+      robot_params_.max_speed_cmd = RangerParams::max_speed_cmd;
+      robot_params_.max_steer_angle_central =
+          RangerParams::max_steer_angle_central;
+      robot_params_.max_steer_angle_parallel =
+          RangerParams::max_steer_angle_parallel;
+      robot_params_.max_round_angle = RangerParams::max_round_angle;
+      robot_params_.min_turn_radius = RangerParams::min_turn_radius;
+      robot_params_.max_steer_angle_ackermann = RangerParams::max_steer_angle_ackermann;
+  } else {
+    RCLCPP_ERROR(node_->get_logger(),
+                 "Unknown robot_model: %s (expected ranger, ranger_mini_v1, "
+                 "ranger_mini_v2 or ranger_mini_v3)",
+                 robot_model_.c_str());
+    throw std::invalid_argument("Unknown robot_model: " + robot_model_);
+  }
+    parking_mode_ = false;
+
+
 }
 
 void RangerROSMessenger::SetupSubscription() {
@@ -104,8 +167,8 @@ void RangerROSMessenger::SetupSubscription() {
       node_->create_publisher<sensor_msgs::msg::BatteryState>("/battery_state", 10);
 
   // subscriber
-  if (enable_motion_) motion_cmd_sub_ = node_->create_subscription<geometry_msgs::msg::Twist>(
-      "/cmd_vel", 1, std::bind(&RangerROSMessenger::TwistCmdCallback, this, std::placeholders::_1)
+  motion_cmd_sub_ = node_->create_subscription<geometry_msgs::msg::Twist>(
+      "/cmd_vel", 5, std::bind(&RangerROSMessenger::TwistCmdCallback, this, std::placeholders::_1)
       );
   tf_broadcaster_ = std::make_shared<tf2_ros::TransformBroadcaster>(node_);
 }
@@ -120,23 +183,13 @@ void RangerROSMessenger::PublishStateToROS() {
     return;
   }
 
-  const auto rx = robot_->GetRobotCoreStateMsgGroup();
-  const auto now = SdkClock::now();
-  const auto limit = std::chrono::milliseconds(250);
-  if (now-rx.status_rx > limit || now-rx.velocity_rx > limit || now-rx.mode_rx > limit) {
-    last_time_ = current_time_;
-    RCLCPP_WARN_THROTTLE(node_->get_logger(), *node_->get_clock(), 2000,
-                         "Waiting for CAN feedback: 211, 221, 291");
-    return;
-  }
   auto state = robot_->GetRobotState();
-  motion_mode_ = state.motion_mode_state.motion_mode;
   auto actuator_state = robot_->GetActuatorState();
 
   // update odometry
   {
     double dt = (current_time_ - last_time_).seconds();
-    if (dt > 0 && dt < 0.25) UpdateOdometry(state.motion_state.linear_velocity,
+    UpdateOdometry(state.motion_state.linear_velocity,
                    state.motion_state.angular_velocity,
                    state.motion_state.steering_angle, dt);
     last_time_ = current_time_;
@@ -162,7 +215,7 @@ void RangerROSMessenger::PublishStateToROS() {
     ranger_msgs::msg::MotionState motion_msg;
     motion_msg.header.stamp = current_time_;
     motion_msg.motion_mode = state.motion_mode_state.motion_mode;
-
+    motion_msg.mode_changing = state.motion_mode_state.mode_changing;
 
     motion_state_pub_->publish(motion_msg);
   }
@@ -227,7 +280,7 @@ void RangerROSMessenger::PublishStateToROS() {
     batt_msg.voltage = common_sensor_state.bms_basic_state.voltage;
     batt_msg.temperature = common_sensor_state.bms_basic_state.temperature;
     batt_msg.current = common_sensor_state.bms_basic_state.current;
-    batt_msg.percentage = common_sensor_state.bms_basic_state.battery_soc / 100.0f;
+    batt_msg.percentage = common_sensor_state.bms_basic_state.battery_soc;
     batt_msg.charge = std::numeric_limits<float>::quiet_NaN();
     batt_msg.capacity = std::numeric_limits<float>::quiet_NaN();
     batt_msg.design_capacity = std::numeric_limits<float>::quiet_NaN();
@@ -237,7 +290,7 @@ void RangerROSMessenger::PublishStateToROS() {
         sensor_msgs::msg::BatteryState::POWER_SUPPLY_HEALTH_UNKNOWN;
     batt_msg.power_supply_technology =
         sensor_msgs::msg::BatteryState::POWER_SUPPLY_TECHNOLOGY_LION;
-    batt_msg.present = batt_msg.voltage > 0;
+    batt_msg.present = std::numeric_limits<uint8_t>::quiet_NaN();
 
     battery_state_pub_->publish(batt_msg);
   }
@@ -345,40 +398,109 @@ void RangerROSMessenger::UpdateOdometry(double linear, double angular,
   }
 }
 
+// void RangerROSMessenger::TwistCmdCallback(geometry_msgs::msg::Twist::SharedPtr msg) {
+//   double steer_cmd;
+//   double radius;
 
-bool RangerROSMessenger::FeedbackOK() {
-  const auto state = robot_->GetRobotCoreStateMsgGroup();
-  const auto now = SdkClock::now();
-  const auto max_age = std::chrono::milliseconds(200);
-  return now - state.status_rx < max_age && now - state.velocity_rx < max_age &&
-      now - state.mode_rx < max_age && state.system_state.vehicle_state == 0 &&
-      state.system_state.control_mode == CONTROL_MODE_CAN &&
-      state.system_state.error_code == 0 && state.v3_error_low == 0 &&
-      state.system_state.battery_voltage >= 45.0 && state.system_state.battery_voltage <= 54.0 &&
-      state.motion_mode_state.motion_mode < 3 && !state.motion_mode_state.mode_changing;
-}
-void RangerROSMessenger::StopDrive() {
-  if (enable_motion_) robot_->SetMotionCommand(0.0, 0.0, 0.0);
-  driving_ = false;
-}
+//   // analyze Twist msg and switch motion_mode
+//   if (msg->linear.y != 0) {
+//     if (msg->linear.x == 0.0 && robot_type_ == RangerSubType::kRangerMiniV1) {
+//       motion_mode_ = MotionState::MOTION_MODE_SIDE_SLIP;
+//       robot_->SetMotionMode(MotionState::MOTION_MODE_SIDE_SLIP);
+//     } else {
+//       motion_mode_ = MotionState::MOTION_MODE_PARALLEL;
+//       robot_->SetMotionMode(MotionState::MOTION_MODE_PARALLEL);
+//     }
+//   } else {
+//     steer_cmd = CalculateSteeringAngle(*msg, radius);
+//     // Use minimum turn radius to switch between dual ackerman and spinning mode
+//     if (radius < robot_params_.min_turn_radius) {
+//       motion_mode_ = MotionState::MOTION_MODE_SPINNING;
+//       robot_->SetMotionMode(MotionState::MOTION_MODE_SPINNING);
+//     } else {
+//       motion_mode_ = MotionState::MOTION_MODE_DUAL_ACKERMAN;
+//       robot_->SetMotionMode(MotionState::MOTION_MODE_DUAL_ACKERMAN);
+//     }
+//   }
+
+//   // send motion command to robot
+//   switch (motion_mode_) {
+//     case MotionState::MOTION_MODE_DUAL_ACKERMAN: {
+//       if (steer_cmd > robot_params_.max_steer_angle_central) {
+//         steer_cmd = robot_params_.max_steer_angle_central;
+//       }
+//       if (steer_cmd < -robot_params_.max_steer_angle_central) {
+//         steer_cmd = -robot_params_.max_steer_angle_central;
+//       }
+//       double phi_i = ConvertCentralAngleToInner(steer_cmd);
+//       robot_->SetMotionCommand(msg->linear.x, phi_i);
+//       break;
+//     }
+//     case MotionState::MOTION_MODE_PARALLEL: {
+//       steer_cmd = atan(msg->linear.y / msg->linear.x);
+
+//       if(std::signbit(msg->linear.x)&&msg->linear.x == 0.0)
+//       {
+//         steer_cmd = -steer_cmd;
+//       }
+//       else
+//       {
+//         steer_cmd = steer_cmd;
+//       }
+
+//       if (steer_cmd > robot_params_.max_steer_angle_parallel) {
+//         steer_cmd = robot_params_.max_steer_angle_parallel;
+//       }
+//       if (steer_cmd < -robot_params_.max_steer_angle_parallel) {
+//         steer_cmd = -robot_params_.max_steer_angle_parallel;
+//       }
+//       double vel = msg->linear.x >= 0 ? 1.0 : -1.0;
+//       robot_->SetMotionCommand(vel * sqrt(msg->linear.x * msg->linear.x +
+//                                           msg->linear.y * msg->linear.y),
+//                                steer_cmd);
+//       break;
+//     }
+//     case MotionState::MOTION_MODE_SPINNING: {
+//       double a_v = msg->angular.z;
+//       if (a_v > robot_params_.max_angular_speed) {
+//         a_v = robot_params_.max_angular_speed;
+//       }
+//       if (a_v < -robot_params_.max_angular_speed) {
+//         a_v = -robot_params_.max_angular_speed;
+//       }
+//       robot_->SetMotionCommand(0.0, 0.0, a_v);
+//       break;
+//     }
+//     case MotionState::MOTION_MODE_SIDE_SLIP: {
+//       double l_v = msg->linear.y;
+//       if (l_v > robot_params_.max_linear_speed) {
+//         l_v = robot_params_.max_linear_speed;
+//       }
+//       if (l_v < -robot_params_.max_linear_speed) {
+//         l_v = -robot_params_.max_linear_speed;
+//       }
+//       robot_->SetMotionCommand(0.0, 0.0, l_v);
+//       break;
+//     }
+//   }
+// }
 
 void RangerROSMessenger::TwistCmdCallback(geometry_msgs::msg::Twist::SharedPtr msg) {
-  if (!enable_motion_) return;
-  const double vx = msg->linear.x, vy = msg->linear.y, wz = msg->angular.z;
-  if (!std::isfinite(vx) || !std::isfinite(vy) || !std::isfinite(wz) ||
-      std::hypot(vx, vy) > 0.100001 || std::abs(wz) > 0.200001 ||
-      (vx == 0.0 && vy == 0.0 && wz == 0.0) ||
-      !FeedbackOK() || node_->count_publishers("/cmd_vel") != 1) {
-    StopDrive();
-    return;
-  }
-  last_cmd_ = SdkClock::now();
-  driving_ = true;
-  double steer_cmd = 0.0;
+  double steer_cmd;
   double radius;
-  if (msg->linear.y != 0) {
+
+  // analyze Twist msg and switch motion_mode
+  // check for parking mode, only applicable to RangerMiniV2
+  if (parking_mode_ && robot_type_ == RangerSubType::kRangerMiniV2) {
+    return;
+  } else if (msg->linear.y != 0) {
+    if (msg->linear.x == 0.0 && robot_type_ == RangerSubType::kRangerMiniV1) {
+      motion_mode_ = MotionState::MOTION_MODE_SIDE_SLIP;
+      robot_->SetMotionMode(MotionState::MOTION_MODE_SIDE_SLIP);
+    } else {
       motion_mode_ = MotionState::MOTION_MODE_PARALLEL;
       robot_->SetMotionMode(MotionState::MOTION_MODE_PARALLEL);
+    }
   } else {
     steer_cmd = CalculateSteeringAngle(*msg, radius);
     // Use minimum turn radius to switch between dual ackerman and spinning mode
@@ -481,13 +603,13 @@ double RangerROSMessenger::CalculateSteeringAngle(geometry_msgs::msg::Twist msg,
   double angular = std::abs(msg.angular.z);
 
   // Circular motion
-  radius = angular == 0.0 ? std::numeric_limits<double>::infinity() : linear / angular;
+  radius = linear / angular;
   int k = (msg.angular.z * msg.linear.x) >= 0 ? 1.0 : -1.0;
 
-  double l, phi_i;
+  double l, w, phi_i, x;
   l = robot_params_.wheelbase;
-
-
+  w = robot_params_.track;
+  x = sqrt(radius * radius + (l / 2) * (l / 2));
   //phi_i = atan((l / 2) / (x - w / 2));
   phi_i = atan((l / 2) / radius);
   return k * phi_i;

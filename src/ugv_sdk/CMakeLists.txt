@@ -1,8 +1,9 @@
-# V3-only build of the upstream ugv_sdk subset. See THIRD_PARTY.md
+# Build only upstream Ranger and SocketCAN sources. See THIRD_PARTY.md
 cmake_minimum_required(VERSION 3.10)
 project(ugv_sdk VERSION 0.8.0 LANGUAGES C CXX)
 find_package(Threads REQUIRED)
 add_library(ugv_sdk STATIC
+  src/mobile_robot/ranger_robot.cpp
   src/async_port/async_can.cpp
   src/protocol_v2/agilex_msg_parser_v2.c
   src/protocol_v2/protocol_v2_parser.cpp)

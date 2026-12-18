@@ -1,4 +1,3 @@
-// Modified for Ranger Mini V3.0. See THIRD_PARTY.md for the changes.
 /*
  * async_can.cpp
  *
@@ -88,9 +87,7 @@ void AsyncCAN::Close() {
   io_context_.reset();
   
   // release port fd
-  asio::error_code ec;
-  if (socketcan_stream_.is_open()) socketcan_stream_.close(ec);
-  else if (can_fd_ >= 0) ::close(can_fd_);
+  const int close_result = ::close(can_fd_);
   can_fd_ = -1;
 
   port_opened_ = false;
@@ -112,7 +109,7 @@ void AsyncCAN::ReadFromPort(struct can_frame &rec_frame,
       asio::buffer(&rec_frame, sizeof(rec_frame)),
       [sthis](asio::error_code error, size_t bytes_transferred) {
         if (error) {
-          sthis->port_opened_ = false;
+          sthis->Close();
           return;
         }
 
@@ -127,10 +124,9 @@ void AsyncCAN::ReadFromPort(struct can_frame &rec_frame,
 }
 
 void AsyncCAN::SendFrame(const struct can_frame &frame) {
-  auto tx = std::make_shared<can_frame>(frame);
   socketcan_stream_.async_write_some(
-      asio::buffer(tx.get(), sizeof(can_frame)),
-      [tx](asio::error_code error, size_t bytes_transferred) {
+      asio::buffer(&frame, sizeof(frame)),
+      [](asio::error_code error, size_t bytes_transferred) {
         if (error) {
           std::cerr << "Failed to send CAN frame" << std::endl;
         }

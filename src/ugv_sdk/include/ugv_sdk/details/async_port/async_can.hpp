@@ -1,4 +1,3 @@
-// Modified for Ranger Mini V3.0. See THIRD_PARTY.md for the changes.
 /*
  * async_can.hpp
  *
@@ -58,7 +57,7 @@ class AsyncCAN : public std::enable_shared_from_this<AsyncCAN> {
 
   std::thread io_thread_;
 
-  int can_fd_ = -1;
+  int can_fd_;
   asio::posix::basic_stream_descriptor<> socketcan_stream_;
 
   struct can_frame rcv_frame_;

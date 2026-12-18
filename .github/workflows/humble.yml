@@ -3,14 +3,18 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: ['src/**', 'tools/**', 'tests/**', 'build.sh', 'ranger_mini_v3_ros2.zip']
+    paths: ['src/**', 'tests/**', 'build.sh', 'env.bash', '.github/workflows/humble.yml']
 permissions:
   contents: read
 jobs:
   build:
     runs-on: ubuntu-24.04
-    timeout-minutes: 12
+    timeout-minutes: 15
     container: ros:humble-ros-base-jammy
+    strategy:
+      fail-fast: false
+      matrix:
+        distribution: [V3, AgileX]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -19,17 +23,43 @@ jobs:
         shell: bash
         run: |
           apt-get update
-          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends unzip build-essential cmake libasio-dev libboost-all-dev libeigen3-dev python3-colcon-common-extensions ros-humble-tf2-geometry-msgs ros-humble-tf2-ros ros-humble-sensor-msgs ros-humble-nav-msgs ros-humble-ros2launch
-      - name: Test and build without a physical CAN interface
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends git build-essential cmake libasio-dev libboost-all-dev libeigen3-dev python3-colcon-common-extensions ros-humble-tf2-geometry-msgs ros-humble-tf2-ros ros-humble-sensor-msgs ros-humble-nav-msgs ros-humble-ros2launch ros-humble-teleop-twist-keyboard
+      - name: Build distribution and check source integrity
+        if: matrix.distribution == 'V3'
         shell: bash
         run: |
-          if [[ ! -d src ]]; then
-            unzip -q ranger_mini_v3_ros2.zip -d /tmp/kit
-            cd /tmp/kit/ranger_mini_v3_ros2
-          fi
           python3 -B -m unittest discover -s tests -v
           bash build.sh
-          source env.bash
-          ros2 interface show ranger_msgs/msg/SystemState
-          python3 -c 'import rclpy, ranger_msgs.msg, geometry_msgs.msg; from rclpy.signals import SignalHandlerOptions; print(SignalHandlerOptions.NO)'
+      - name: Build pinned AgileX originals in a separate workspace
+        if: matrix.distribution == 'AgileX'
+        shell: bash
+        run: |
+          source /opt/ros/humble/setup.bash
+          mkdir -p /tmp/agilex_ws/src
+          cd /tmp/agilex_ws
+          git clone -q -b humble https://github.com/agilexrobotics/ranger_ros2.git src/ranger_ros2
+          git -C src/ranger_ros2 checkout --detach 30acf919fd733c0f81a7596675bd41733dc83c47
+          git clone -q -b main https://github.com/agilexrobotics/ugv_sdk.git src/ugv_sdk
+          git -C src/ugv_sdk checkout --detach f2704eacdc90357078cd93ec60aae08bb4baab35
+          python3 - <<'PY'
+          import json, os
+          from pathlib import Path
+          root = Path(os.environ["GITHUB_WORKSPACE"])
+          for name in json.loads((root / "tests/upstream.json").read_text())["blobs"]:
+              src = Path(name) if name.startswith("src/ugv_sdk/") else Path("src/ranger_ros2") / name.removeprefix("src/")
+              assert src.read_bytes() == (root / name).read_bytes(), name
+          PY
+          colcon build --executor sequential --cmake-args -DBUILD_TESTING=OFF
+      - name: Check V3 launch arguments, node and message without driving
+        shell: bash
+        run: |
+          source /opt/ros/humble/setup.bash
+          if [[ "${{ matrix.distribution }}" == "AgileX" ]]; then
+            source /tmp/agilex_ws/install/local_setup.bash
+          else
+            source env.bash
+          fi
           test -x "$(ros2 pkg prefix ranger_base)/lib/ranger_base/ranger_base_node"
+          ros2 interface show ranger_msgs/msg/MotionState | grep 'bool mode_changing'
+          ros2 launch ranger_bringup ranger_mini_v3.launch.py --show-args
+          ros2 pkg executables teleop_twist_keyboard | grep teleop_twist_keyboard
